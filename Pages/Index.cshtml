@@ -1,0 +1,185 @@
+@page
+@model NuGetDevopsPushTool.Pages.IndexModel
+@{
+    ViewData["Title"] = "NuGet Push Tool for Azure DevOps";
+    Layout = "_Layout";
+}
+
+<div class="row">
+    <div class="col-md-6">
+        <h2>Push NuGet Package(s)</h2>
+
+        <form method="post" id="pushForm">
+            <div class="mb-3">
+                <label for="Source" class="form-label">Source URL</label>
+                <input type="text" class="form-control" id="Source" name="Source" placeholder="https://pkgs.dev.azure.com/..." required>
+            </div>
+
+            <div class="mb-3">
+                <label for="Username" class="form-label">Username (optional)</label>
+                <input type="text" class="form-control" id="Username" name="Username" placeholder="Not required for push">
+                <div class="form-text">Username is optional; the token/API key is sent as the NuGet API key.</div>
+            </div>
+
+            <div class="mb-3">
+                <label for="Password" class="form-label">API Key / Token</label>
+                <input type="password" class="form-control" id="Password" name="Password" required>
+                <div class="form-text">Use your NuGet API key or Azure DevOps PAT here.</div>
+            </div>
+
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" id="rememberSettings">
+                <label class="form-check-label" for="rememberSettings">
+                    Remember these details (Source, Username, Token, Folder &amp; Timeout) on this machine
+                </label>
+                <div class="form-text">
+                    Saved in this browser's local storage (plain text) so you don't re-enter them.
+                    Use on a trusted machine only. <a href="#" id="clearSaved">Clear saved details</a>
+                </div>
+            </div>
+
+            <div class="mb-3">
+                <label for="PackageFolder" class="form-label">Package Folder</label>
+                <input type="text" class="form-control" id="PackageFolder" name="PackageFolder"
+                       placeholder="C:\path\to\your\packages" required>
+                <div class="form-text">
+                    Every <code>.nupkg</code> in this folder is pushed one after another (sorted by name).
+                    A single <code>.nupkg</code> file path also works.
+                </div>
+            </div>
+
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" id="Recursive" name="Recursive">
+                <label class="form-check-label" for="Recursive">
+                    Include subfolders
+                </label>
+            </div>
+
+            <div class="mb-3">
+                <label for="Timeout" class="form-label">Timeout (seconds, per package)</label>
+                <input type="number" class="form-control" id="Timeout" name="Timeout" value="300" min="1">
+            </div>
+
+            <button type="submit" class="btn btn-primary" id="pushBtn">Push Package(s)</button>
+        </form>
+    </div>
+
+    <div class="col-md-6">
+        <h3>Live Progress</h3>
+        <div id="liveLog" class="bg-dark text-light p-3 rounded" style="height: 400px; overflow-y: auto; font-family: monospace; font-size: 12px;">
+            <div class="text-muted">Waiting for action...</div>
+        </div>
+    </div>
+</div>
+
+<div class="row mt-4">
+    <div class="col-12">
+        @if (!string.IsNullOrEmpty(Model.Status))
+        {
+            <h3>Status</h3>
+            <div class="alert alert-info">
+                @Model.Status
+            </div>
+            @if (!string.IsNullOrEmpty(Model.Result))
+            {
+                <h4>Result</h4>
+                <pre class="bg-light p-2">@Model.Result</pre>
+            }
+        }
+    </div>
+</div>
+
+@section Scripts {
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.0/signalr.min.js"></script>
+    <script>
+        const connection = new signalR.HubConnectionBuilder()
+            .withUrl("/pushHub")
+            .withAutomaticReconnect()
+            .build();
+
+        const liveLog = document.getElementById('liveLog');
+        const STORAGE_KEY = 'nugetPushTool.settings';
+
+        function addLog(message, isError = false) {
+            const timestamp = new Date().toLocaleTimeString();
+            const color = isError ? 'text-danger' : 'text-info';
+            liveLog.innerHTML += `<div class="${color}">[${timestamp}] ${message}</div>`;
+            liveLog.scrollTop = liveLog.scrollHeight;
+        }
+
+        // ----- Remembered settings (Source / Username / Token / Timeout) -----
+        function loadSettings() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (!raw) return;
+                const cfg = JSON.parse(raw);
+                if (cfg.source) document.getElementById('Source').value = cfg.source;
+                if (cfg.username) document.getElementById('Username').value = cfg.username;
+                if (cfg.password) document.getElementById('Password').value = cfg.password;
+                if (cfg.timeout) document.getElementById('Timeout').value = cfg.timeout;
+                if (cfg.packageFolder) document.getElementById('PackageFolder').value = cfg.packageFolder;
+                document.getElementById('Recursive').checked = !!cfg.recursive;
+                document.getElementById('rememberSettings').checked = true;
+            } catch (e) {
+                console.warn('Could not load saved settings', e);
+            }
+        }
+
+        function saveSettings() {
+            const cfg = {
+                source: document.getElementById('Source').value,
+                username: document.getElementById('Username').value,
+                password: document.getElementById('Password').value,
+                timeout: document.getElementById('Timeout').value,
+                packageFolder: document.getElementById('PackageFolder').value,
+                recursive: document.getElementById('Recursive').checked
+            };
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+        }
+
+        function clearSettings() {
+            localStorage.removeItem(STORAGE_KEY);
+        }
+
+        document.getElementById('clearSaved').addEventListener('click', function (e) {
+            e.preventDefault();
+            clearSettings();
+            document.getElementById('rememberSettings').checked = false;
+            addLog('Saved connection details cleared from this browser.');
+        });
+
+        connection.on("ReceiveUpdate", (message) => {
+            addLog(message, message.startsWith('✗') || message.startsWith('❌') || message.startsWith('Error'));
+        });
+
+        // When the server signals the run finished, re-enable the button.
+        // Connection details are intentionally kept so you can push more packages.
+        connection.on("RunFinished", () => {
+            const btn = document.getElementById('pushBtn');
+            if (btn) btn.removeAttribute('disabled');
+        });
+
+        async function start() {
+            try {
+                await connection.start();
+                addLog("Connected to live updates!");
+            } catch (err) {
+                addLog("Connection failed: " + err, true);
+            }
+        }
+
+        loadSettings();
+        start();
+
+        document.getElementById('pushForm').addEventListener('submit', function() {
+            if (document.getElementById('rememberSettings').checked) {
+                saveSettings();
+            } else {
+                clearSettings();
+            }
+            addLog("Form submitted, processing...");
+            const btn = document.getElementById('pushBtn');
+            if (btn) btn.setAttribute('disabled', 'disabled');
+        });
+    </script>
+}

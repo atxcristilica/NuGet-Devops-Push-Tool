@@ -1,0 +1,25 @@
+# Build results
+[Bb]in/
+[Oo]bj/
+publish/
+
+# Runtime-generated folders (downloaded nuget.exe, temporary credential config)
+nuget-tool/
+nuget-config/
+nuget.exe
+
+# Visual Studio / Rider / user files
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.idea/
+
+# Installer build output
+installer/Output/
+*.exe
+
+# OS / misc
+Thumbs.db
+.DS_Store
